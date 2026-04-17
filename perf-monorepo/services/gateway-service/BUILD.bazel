@@ -1,0 +1,25 @@
+load("@rules_java//java:defs.bzl", "java_binary", "java_library", "java_test")
+
+package(default_visibility = ["//visibility:public"])
+
+java_library(
+    name = "gateway_lib",
+    srcs = glob(["src/main/java/**/*.java"]),
+    resources = glob(["src/main/resources/**"]),
+    deps = [
+        "@maven//:org_springframework_boot_spring_boot_starter_actuator",
+        "@maven//:org_springframework_cloud_spring_cloud_starter_gateway",
+        "@maven//:org_springframework_cloud_spring_cloud_starter_circuitbreaker_resilience4j",
+        "@maven//:io_micrometer_micrometer_registry_prometheus",
+        "@maven//:io_opentelemetry_opentelemetry_api",
+        "@maven//:org_projectlombok_lombok",
+    ],
+    plugins = ["//tools/bazel:lombok_plugin"],
+    javacopts = ["-parameters"],
+)
+
+java_binary(
+    name = "gateway_service",
+    main_class = "com.perf.gateway.GatewayApplication",
+    runtime_deps = [":gateway_lib"],
+)

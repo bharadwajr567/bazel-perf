@@ -1,0 +1,40 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+load("@gazelle//:def.bzl", "gazelle")
+
+package(default_visibility = ["//visibility:public"])
+
+gazelle(name = "gazelle")
+
+go_library(
+    name = "inventory_lib",
+    srcs = glob(["internal/**/*.go", "pkg/**/*.go"]),
+    importpath = "github.com/perf/monorepo/inventory",
+    deps = [
+        "@com_github_gin_gonic_gin//:gin",
+        "@com_github_prometheus_client_golang//prometheus",
+        "@com_github_prometheus_client_golang//prometheus/promhttp",
+        "@go_opentelemetry_io_otel//:otel",
+        "@go_opentelemetry_io_otel//trace",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@org_uber_go_zap//:zap",
+    ],
+)
+
+go_binary(
+    name = "inventory_service",
+    srcs = ["cmd/server/main.go"],
+    deps = [":inventory_lib"],
+    pure = "on",
+    static = "on",
+)
+
+go_test(
+    name = "inventory_unit_tests",
+    srcs = glob(["internal/**/*_test.go"]),
+    embed = [":inventory_lib"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//mock",
+    ],
+    tags = ["unit"],
+)

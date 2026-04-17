@@ -1,0 +1,24 @@
+load("@rules_proto//proto:defs.bzl", "proto_library")
+load("@rules_java//java:defs.bzl", "java_proto_library")
+
+package(default_visibility = ["//visibility:public"])
+
+proto_library(
+    name = "order_proto",
+    srcs = ["src/order.proto"],
+)
+
+proto_library(
+    name = "inventory_proto",
+    srcs = ["src/inventory.proto"],
+)
+
+java_proto_library(
+    name = "order_java_proto",
+    deps = [":order_proto"],
+)
+
+java_proto_library(
+    name = "inventory_java_proto",
+    deps = [":inventory_proto"],
+)

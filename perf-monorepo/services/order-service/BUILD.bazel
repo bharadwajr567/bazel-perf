@@ -1,0 +1,92 @@
+load("@rules_java//java:defs.bzl", "java_binary", "java_library", "java_test")
+load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
+
+package(default_visibility = ["//visibility:public"])
+
+SPRING_DEPS = [
+    "@maven//:org_springframework_boot_spring_boot_starter_web",
+    "@maven//:org_springframework_boot_spring_boot_starter_actuator",
+    "@maven//:org_springframework_boot_spring_boot_starter_data_jpa",
+    "@maven//:org_springframework_boot_spring_boot_starter_validation",
+    "@maven//:org_springframework_cloud_spring_cloud_starter_circuitbreaker_resilience4j",
+    "@maven//:io_micrometer_micrometer_registry_prometheus",
+    "@maven//:io_opentelemetry_opentelemetry_api",
+    "@maven//:io_opentelemetry_opentelemetry_sdk",
+    "@maven//:com_h2database_h2",
+    "@maven//:org_mapstruct_mapstruct",
+    "@maven//:org_projectlombok_lombok",
+    "@maven//:com_fasterxml_jackson_core_jackson_databind",
+    "@maven//:com_fasterxml_jackson_datatype_jackson_datatype_jsr310",
+]
+
+java_library(
+    name = "order_lib",
+    srcs = glob(["src/main/java/**/*.java"]),
+    resources = glob(["src/main/resources/**"]),
+    deps = SPRING_DEPS + [
+        "@maven//:org_mapstruct_mapstruct_processor",
+        "//libs/java-commons:commons_lib",
+    ],
+    plugins = [
+        "//tools/bazel:lombok_plugin",
+        "//tools/bazel:mapstruct_plugin",
+    ],
+    javacopts = ["-parameters"],
+)
+
+java_binary(
+    name = "order_service",
+    main_class = "com.perf.order.OrderServiceApplication",
+    runtime_deps = [":order_lib"],
+)
+
+# Unit tests
+java_test(
+    name = "order_unit_tests",
+    srcs = glob(["src/test/java/**/unit/**/*.java"]),
+    test_class = "com.perf.order.unit.OrderServiceTest",
+    deps = [
+        ":order_lib",
+        "@maven//:org_junit_jupiter_junit_jupiter",
+        "@maven//:org_mockito_mockito_core",
+        "@maven//:org_mockito_mockito_junit_jupiter",
+    ],
+    tags = ["unit"],
+)
+
+# Integration tests (needs network for Testcontainers)
+java_test(
+    name = "order_integration_tests",
+    srcs = glob(["src/test/java/**/integration/**/*.java"]),
+    test_class = "com.perf.order.integration.OrderIntegrationTest",
+    deps = [
+        ":order_lib",
+        "@maven//:org_junit_jupiter_junit_jupiter",
+        "@maven//:io_rest_assured_rest_assured",
+        "@maven//:org_awaitility_awaitility",
+        "@maven//:com_github_tomakehurst_wiremock_jre8",
+    ],
+    tags = ["integration"],
+    local = True,
+)
+
+# Perf test target (Gatling)
+java_test(
+    name = "order_perf_tests",
+    srcs = glob(["src/perf/java/**/*.java"]),
+    test_class = "com.perf.order.perf.OrderLoadSimulation",
+    deps = [
+        "@maven//:io_gatling_gatling_app",
+        "@maven//:io_gatling_gatling_core",
+        "@maven//:io_gatling_gatling_http",
+    ],
+    tags = ["perf", "manual"],
+    timeout = "long",
+)
+
+# Docker image layer
+pkg_tar(
+    name = "order_service_tar",
+    srcs = [":order_service_deploy.jar"],
+    package_dir = "/app",
+)

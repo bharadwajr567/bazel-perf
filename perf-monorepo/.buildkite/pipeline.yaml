@@ -1,0 +1,230 @@
+# ============================================================
+# Buildkite Pipeline — Bazel Polyglot Monorepo
+# ============================================================
+# Stages:
+#   1. affected-targets  — compute affected targets from diff
+#   2. lint              — parallel lint across languages
+#   3. unit-tests        — parallel per-service unit tests
+#   4. integration-tests — per-service integration tests
+#   5. perf-tests        — gated on main branch or manual trigger
+#   6. docker-build      — build + push images
+#   7. deploy-staging    — rolling deploy to staging
+#   8. perf-gate         — compare perf results vs baseline
+#   9. deploy-prod       — requires approval
+# ============================================================
+
+env:
+  BAZEL_REMOTE_CACHE: "grpc://${BUILDKITE_REMOTE_CACHE_ADDR:-buildbuddy.internal:9092}"
+  BAZEL_RE_ADDR: "grpc://${BUILDKITE_RE_ADDR:-re.internal:9090}"
+  REGISTRY: "registry.internal"
+  BAZEL_FLAGS: "--config=ci --remote_cache=${BAZEL_REMOTE_CACHE} --remote_executor=${BAZEL_RE_ADDR}"
+
+steps:
+  # ---- Stage 0: Compute affected targets ----
+  - label: ":bazel: compute affected targets"
+    key: affected-targets
+    command: .buildkite/scripts/compute_affected_targets.sh
+    artifact_paths:
+      - ".affected_targets.txt"
+      - ".affected_services.txt"
+    agents:
+      queue: "bazel-runner"
+    plugins:
+      - docker#v5.10.0:
+          image: "gcr.io/bazel-public/bazel:7.1.0"
+          volumes:
+            - "/var/cache/bazel:/root/.cache/bazel"
+
+  # ---- Stage 1: Lint (parallel) ----
+  - label: ":java: lint order-service"
+    key: lint-order
+    depends_on: affected-targets
+    if: |
+      build.env("AFFECTED_SERVICES") =~ /order-service/
+    command: |
+      bazel build ${BAZEL_FLAGS} //services/order-service:checkstyle
+    agents:
+      queue: "bazel-runner"
+
+  - label: ":golang: lint inventory-service"
+    key: lint-inventory
+    depends_on: affected-targets
+    if: |
+      build.env("AFFECTED_SERVICES") =~ /inventory-service/
+    command: |
+      bazel build ${BAZEL_FLAGS} //services/inventory-service:golint
+    agents:
+      queue: "bazel-runner"
+
+  - label: ":python: lint analytics-service"
+    key: lint-analytics
+    depends_on: affected-targets
+    if: |
+      build.env("AFFECTED_SERVICES") =~ /analytics-service/
+    command: |
+      bazel test ${BAZEL_FLAGS} //services/analytics-service:ruff_check
+    agents:
+      queue: "bazel-runner"
+
+  # ---- Stage 2: Unit Tests (parallel) ----
+  - group: ":test_tube: unit tests"
+    key: unit-tests
+    depends_on:
+      - lint-order
+      - lint-inventory
+      - lint-analytics
+    steps:
+      - label: ":java: order unit tests"
+        key: unit-order
+        command: |
+          bazel test ${BAZEL_FLAGS} \
+            --test_tag_filters=unit \
+            //services/order-service:order_unit_tests
+        artifact_paths: "bazel-testlogs/**/*.xml"
+        agents:
+          queue: "bazel-runner"
+
+      - label: ":golang: inventory unit tests"
+        key: unit-inventory
+        command: |
+          bazel test ${BAZEL_FLAGS} \
+            --test_tag_filters=unit \
+            //services/inventory-service:inventory_unit_tests
+        artifact_paths: "bazel-testlogs/**/*.xml"
+        agents:
+          queue: "bazel-runner"
+
+      - label: ":python: analytics unit tests"
+        key: unit-analytics
+        command: |
+          bazel test ${BAZEL_FLAGS} \
+            --test_tag_filters=unit \
+            //services/analytics-service:analytics_unit_tests
+        artifact_paths: "bazel-testlogs/**/*.xml"
+        agents:
+          queue: "bazel-runner"
+
+  # ---- Stage 3: Integration Tests ----
+  - group: ":electric_plug: integration tests"
+    key: integration-tests
+    depends_on: unit-tests
+    steps:
+      - label: ":java: order integration tests"
+        key: int-order
+        command: |
+          bazel test ${BAZEL_FLAGS} \
+            --config=integration \
+            --test_tag_filters=integration \
+            //services/order-service:order_integration_tests
+        artifact_paths:
+          - "bazel-testlogs/**/*.xml"
+          - "bazel-testlogs/**/*.log"
+        agents:
+          queue: "bazel-runner-docker"  # needs Docker for Testcontainers
+        env:
+          TESTCONTAINERS_HOST_OVERRIDE: "localhost"
+
+      - label: ":golang: inventory integration tests"
+        key: int-inventory
+        command: |
+          bazel test ${BAZEL_FLAGS} --config=integration \
+            //services/inventory-service:inventory_integration_tests
+        agents:
+          queue: "bazel-runner-docker"
+
+  # ---- Stage 4: Build Docker Images ----
+  - label: ":docker: build images"
+    key: docker-build
+    depends_on: integration-tests
+    command: .buildkite/scripts/build_images.sh
+    env:
+      IMAGE_TAG: "${BUILDKITE_COMMIT:0:12}"
+    artifact_paths:
+      - ".image_tags.env"
+    agents:
+      queue: "bazel-runner-docker"
+    concurrency: 1
+    concurrency_group: "docker-build/${BUILDKITE_BRANCH}"
+
+  # ---- Stage 5: Deploy to Staging ----
+  - label: ":kubernetes: deploy staging"
+    key: deploy-staging
+    depends_on: docker-build
+    command: .buildkite/scripts/deploy.sh staging
+    branches: "main develop feature/*"
+    agents:
+      queue: "deploy-runner"
+    env:
+      KUBECONFIG: "/secrets/staging-kubeconfig"
+
+  # ---- Stage 6: Perf Tests (main only or manual) ----
+  - group: ":rocket: performance tests"
+    key: perf-tests
+    depends_on: deploy-staging
+    if: "build.branch == 'main' || build.env('RUN_PERF') == 'true'"
+    steps:
+      - label: ":gatling: order service load test"
+        key: perf-order
+        command: |
+          bazel test ${BAZEL_FLAGS} \
+            --config=perf \
+            --test_env=target.url=http://order-service.staging.internal \
+            --test_env=gatling.mode=load \
+            //services/order-service:order_perf_tests
+        timeout_in_minutes: 15
+        artifact_paths:
+          - "bazel-testlogs/**/gatling-results/**"
+          - "bazel-testlogs/**/simulation.log"
+        agents:
+          queue: "perf-runner"
+
+      - label: ":locust: analytics load test"
+        key: perf-analytics
+        command: |
+          .buildkite/scripts/run_locust.sh \
+            --host=http://analytics-service.staging.internal \
+            --users=200 \
+            --spawn-rate=20 \
+            --run-time=5m
+        timeout_in_minutes: 10
+        artifact_paths:
+          - "locust_report/**"
+        agents:
+          queue: "perf-runner"
+
+  # ---- Stage 7: Perf Gate ----
+  - label: ":bar_chart: perf regression gate"
+    key: perf-gate
+    depends_on: perf-tests
+    if: "build.branch == 'main' || build.env('RUN_PERF') == 'true'"
+    command: .buildkite/scripts/perf_gate.sh
+    env:
+      # Thresholds — fail build if exceeded
+      MAX_P95_MS: "2000"
+      MAX_P99_MS: "5000"
+      MIN_SUCCESS_PCT: "99.0"
+      COMPARE_TO_BASELINE: "true"
+    agents:
+      queue: "bazel-runner"
+
+  # ---- Stage 8: Deploy Production (manual approval) ----
+  - block: ":rocket: deploy to production?"
+    key: prod-approval
+    depends_on: perf-gate
+    branches: "main"
+    fields:
+      - text: "Deployment notes"
+        key: "deploy-notes"
+        required: true
+
+  - label: ":kubernetes: deploy production"
+    key: deploy-prod
+    depends_on: prod-approval
+    command: .buildkite/scripts/deploy.sh production
+    branches: "main"
+    agents:
+      queue: "deploy-runner"
+    env:
+      KUBECONFIG: "/secrets/prod-kubeconfig"
+    concurrency: 1
+    concurrency_group: "deploy-production"

@@ -1,0 +1,38 @@
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
+load("@pip//:requirements.bzl", "requirement")
+
+package(default_visibility = ["//visibility:public"])
+
+py_library(
+    name = "analytics_lib",
+    srcs = glob(["src/main/**/*.py"]),
+    deps = [
+        requirement("fastapi"),
+        requirement("uvicorn"),
+        requirement("asyncpg"),
+        requirement("pydantic"),
+        requirement("pydantic-settings"),
+        requirement("prometheus-fastapi-instrumentator"),
+        requirement("opentelemetry-instrumentation-fastapi"),
+        requirement("opentelemetry-sdk"),
+    ],
+)
+
+py_binary(
+    name = "analytics_service",
+    srcs = ["src/main/api/main.py"],
+    main = "src/main/api/main.py",
+    deps = [":analytics_lib"],
+)
+
+py_test(
+    name = "analytics_unit_tests",
+    srcs = glob(["src/test/**/*_test.py"]),
+    deps = [
+        ":analytics_lib",
+        requirement("pytest"),
+        requirement("pytest-asyncio"),
+        requirement("httpx"),
+    ],
+    tags = ["unit"],
+)

@@ -1,0 +1,8 @@
+load("@rules_python//python:defs.bzl", "py_binary")
+load("@pip//:requirements.bzl", "requirement")
+
+py_binary(
+    name = "parse_gatling",
+    srcs = ["parse_gatling.py"],
+    visibility = ["//visibility:public"],
+)

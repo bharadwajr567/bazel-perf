@@ -1,0 +1,21 @@
+# Root BUILD - package groups and visibility
+package(default_visibility = ["//visibility:public"])
+
+package_group(
+    name = "services",
+    packages = ["//services/..."],
+)
+
+package_group(
+    name = "libs",
+    packages = ["//libs/..."],
+)
+
+package_group(
+    name = "internal",
+    packages = [
+        "//services/...",
+        "//libs/...",
+        "//tools/...",
+    ],
+)

@@ -1,0 +1,20 @@
+load("@rules_java//java:defs.bzl", "java_plugin")
+
+package(default_visibility = ["//visibility:public"])
+
+# Lombok annotation processor plugin
+java_plugin(
+    name = "lombok_plugin",
+    processor_class = "lombok.launch.AnnotationProcessorHider$AnnotationProcessor",
+    deps = ["@maven//:org_projectlombok_lombok"],
+)
+
+# MapStruct annotation processor plugin
+java_plugin(
+    name = "mapstruct_plugin",
+    processor_class = "org.mapstruct.ap.MappingProcessor",
+    deps = [
+        "@maven//:org_mapstruct_mapstruct_processor",
+        "@maven//:org_mapstruct_mapstruct",
+    ],
+)
